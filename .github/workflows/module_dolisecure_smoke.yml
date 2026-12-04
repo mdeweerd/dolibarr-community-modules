@@ -78,6 +78,7 @@ jobs:
           php -r '
             $htdocs = getenv("DOLIBARR_HTDOCS");
             require $htdocs . "/master.inc.php";
+            require_once DOL_DOCUMENT_ROOT . "/core/lib/admin.lib.php";
             dolibarr_set_const($db, "DOLISECURE_LAST_CHECK_DATE", (string) dol_now(), "chaine", 0, "", $conf->entity);
             echo "CVE cache seeded for entity " . (int) $conf->entity . "\n";
           '
