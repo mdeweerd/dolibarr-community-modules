@@ -647,7 +647,7 @@ class DoliSecureChecker
 	 * Entry point used by the module cron job to refresh the cache in background
 	 *
 	 * @param	int<0,1>	$forcerefresh	Force refresh ignoring the cache delay
-	 * @return	int<-1,1>					1 if OK, -1 if KO
+	 * @return	int<-1,0>					0 if OK, -1 if KO (the cron runner treats any non-zero return as an error)
 	 */
 	public function doScheduledJob($forcerefresh = 0)
 	{
@@ -656,7 +656,7 @@ class DoliSecureChecker
 			$this->error = $result['error'];
 			return -1;
 		}
-		return 1;
+		return 0;
 	}
 
 	/**
