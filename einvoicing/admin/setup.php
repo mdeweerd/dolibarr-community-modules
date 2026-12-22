@@ -415,7 +415,8 @@ print info_admin($langs->trans("EInvoicingInfo", $EInvoicingInfoProxy).'<br>'.$l
  * @param string    $title             Section title to display in the first column header
  * @return string                      HTML output
  */
-$pdpRenderFormSetup = function ($formSetupInstance, $title) use ($langs) {
+global $langs;
+$pdpRenderFormSetup = static function ($formSetupInstance, $title) use ($langs) {
 	// FormSetup::generateOutput() did not grow its arguments all at once, and the title is the third
 	// of them: $editMode alone up to 19.0, ($editMode, $hideTitle) from 20.0, and only from 23.0 the
 	// ($editMode, $hideTitle, $title, $cssfirstcolumn) this call needs. PHP discards the surplus
