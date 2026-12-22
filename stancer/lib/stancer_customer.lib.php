@@ -328,7 +328,7 @@ function stancerCreateCustomerWithFallback($customerData, $stancerApi)
  * @param	string		$customerID		Stancer customer id (cust_xxx)
  * @param	string|null	$objname		Owner name to store in the row
  * @param	string|null	$country_code	Country code of the thirdparty
- * @return	array<string,mixed>			Data array for stancerAddCompanyPaymentModeifNeeded()
+ * @return	array{socid:int,fk_soc:int,bank:null,label:string,stancer_account:string,last_four:int,number:int,proprio:string|null,exp_date_month:string,exp_date_year:string,cvn:null,datec:int,default_rib:int,type:string,entity:int,country_code:string|null,status:int} Data array for stancerAddCompanyPaymentModeifNeeded()
  */
 function stancerBuildCardAnchorData($socid, $customerID, $objname, $country_code)
 {
@@ -926,7 +926,7 @@ function stancerAddCustomerIfNeeded($object)
 	} else {
 		// Customer may already exist (409), try to extract ID from response
 		$message = $stancerApi->error;
-		dol_syslog("stancer Info (client déjà existant) : " . $email . ", " . $message, LOG_INFO);
+		dol_syslog("stancer Info (client already exists) : " . $email . ", " . $message, LOG_INFO);
 		$customerID = null;
 
 		// Try to extract customer ID from the raw API response (JSON structure)
