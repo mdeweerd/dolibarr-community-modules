@@ -824,17 +824,13 @@ class CIIProtocol extends AbstractProtocol
 				$idligne = $this->db->last_insert_id(MAIN_DB_PREFIX.'facture_fourn_det');
 				$rang++;
 
-				$res = $supplierInvoice->updateline(
+				/** @phan-suppress-next-line PhanParamTooMany */
+				$res = $supplierInvoice->updateline(	// @phpstan-ignore arguments.count (skip_update_price only exists on newer cores, an older one ignores it)
 					$idligne,
 					/** @phan-suppress-next-line PhanDeprecatedProperty */
 					$supplierInvoice->lines[$i]->desc ? $supplierInvoice->lines[$i]->desc : $supplierInvoice->lines[$i]->description,
 					$supplierInvoice->lines[$i]->subprice,
-					// Casting to (float) here used to drop everything from the first non-numeric character
-					// on, silently discarding the vat_src_code suffix updateline() parses out with
-					// preg_match('/\((.*)\)/') (fournisseur.facture.class.php). The core takes $vatrate as a
-					// plain untyped argument for this reason; only the phan stub narrows it to float.
-					/** @phan-suppress-next-line PhanTypeMismatchArgument */
-					$supplierInvoice->lines[$i]->tva_tx.($supplierInvoice->lines[$i]->vat_src_code ? ' ('.$supplierInvoice->lines[$i]->vat_src_code.')' : ''),
+					(float) $supplierInvoice->lines[$i]->tva_tx,
 					$supplierInvoice->lines[$i]->localtax1_tx,
 					$supplierInvoice->lines[$i]->localtax2_tx,
 					$supplierInvoice->lines[$i]->qty,
@@ -853,7 +849,8 @@ class CIIProtocol extends AbstractProtocol
 					$supplierInvoice->lines[$i]->multicurrency_subprice,
 					/** @phan-suppress-next-line PhanUndeclaredProperty */
 					$supplierInvoice->lines[$i]->ref_supplier,
-					$rang
+					$rang,
+					1
 				);
 
 				if ($res < 0) {
@@ -871,16 +868,14 @@ class CIIProtocol extends AbstractProtocol
 			}
 		}
 
-		// updateline() totalled the header before the signs were restored: total it again when one moved
-		$moved = 0;
 		foreach ($lineIdsBySign as $sign => $lineIds) {
-			$res = $this->setCreditNoteLinesSign($lineIds, $sign);
-			if ($res < 0) {
+			if ($this->setCreditNoteLinesSign($lineIds, $sign) < 0) {
 				return false;
 			}
-			$moved += $res;
 		}
-		if ($moved > 0 && $supplierInvoice->update_price(1, 'auto', 0, $supplierInvoice->thirdparty) < 0) {
+
+		// updateline() left the totals alone: total once, after the signs of a credit note are restored
+		if (!empty($supplierInvoice->lines) && $supplierInvoice->update_price(1, 'auto', 0, $supplierInvoice->thirdparty) < 0) {
 			return false;
 		}
 
@@ -1729,7 +1724,7 @@ class CIIProtocol extends AbstractProtocol
 			}
 
 			// Set import_key
-			$sql = 'UPDATE ' . MAIN_DB_PREFIX . "facture_fourn SET import_key = '" . $db->escape($supplierInvoice->import_key) . "'";
+			$sql = 'UPDATE ' . MAIN_DB_PREFIX . "facture_fourn SET import_key = '" . $db->escape((string) $supplierInvoice->import_key) . "'";
 			$sql .= " WHERE rowid = " . ((int) $supplierInvoiceId);
 			$db->query($sql);
 
@@ -1924,12 +1919,7 @@ class CIIProtocol extends AbstractProtocol
 				// Not for a default routing product: it is a catch-all, so gluing the vendor reference of
 				// the line onto it would make every next invoice match it instead of the real product.
 				if ($productId > 0 && $productMatchType != 'defaultrouting' && trim((string) ($parsedLine['prodsellerid'] ?? '')) !== '') {
-					$supplierPriceEntries[] = [
-						'productId' => $productId,
-						'unitPrice' => $this->resolveLineUnitPrice($parsedLine),
-						'refFourn'  => (string) $parsedLine['prodsellerid'],
-						'tvaTx'     => (float) ($parsedLine['rateApplicablePercent'] ?? 0),
-					];
+					$this->collectSupplierPriceEntry($supplierPriceEntries, (int) $productId, $parsedLine);
 				}
 			}
 
@@ -1971,10 +1961,6 @@ class CIIProtocol extends AbstractProtocol
 			$line->qty = (float) $parsedLine['billedquantity'];
 			$line->subprice = $line->subprice ?? $this->resolveLineUnitPrice($parsedLine);
 			$line->tva_tx = (float) $parsedLine['rateApplicablePercent'];
-			// BT-151 (categoryCode) tells apart two groups sharing a rate - typically E (exempt) and O (out of
-			// scope), both at 0% - that would otherwise merge into one basis the comparison cannot split back
-			// (issue: two 0% breakdown groups compared against their merged Dolibarr total).
-			$line->vat_src_code = trim((string) ($parsedLine['categoryCode'] ?? ''));
 			$line->total_ht = (float) $parsedLine['lineTotalAmount'];
 			$line->total_tva = $parsedLine['calculatedAmount'] ?? 0;
 			$line->total_ttc = $parsedLine['lineTotalAmount'] + ($parsedLine['calculatedAmount'] ?? 0);
@@ -2055,6 +2041,26 @@ class CIIProtocol extends AbstractProtocol
 
 		return ['res' => 1];
 	}
+
+	/**
+	 * Keep one supplier price entry per product and vendor reference, the last line read winning.
+	 *
+	 * @param	array<string,array{productId:int,unitPrice:float,refFourn:string,tvaTx:float}>	$entries	The entries collected so far
+	 * @param	int																			$productId	Product the line is billed on
+	 * @param	array<string,mixed>															$parsedLine	The parsed line
+	 * @return	void																		The entry is added to $entries
+	 */
+	protected function collectSupplierPriceEntry(array &$entries, int $productId, array $parsedLine): void
+	{
+		$refFourn = (string) $parsedLine['prodsellerid'];
+		$entries[$productId . '|' . $refFourn] = [
+			'productId' => $productId,
+			'unitPrice' => $this->resolveLineUnitPrice($parsedLine),
+			'refFourn'  => $refFourn,
+			'tvaTx'     => (float) ($parsedLine['rateApplicablePercent'] ?? 0),
+		];
+	}
+
 	/**
 	 * Postpone the flow because a line points at an invoice this Dolibarr does not hold while the document
 	 * declares an amount already paid.
@@ -3171,6 +3177,13 @@ class CIIProtocol extends AbstractProtocol
 				$exDoc->appendChild($note);
 				$note->appendChild($doc->createElement('ram:Content', einvoicingXmlText($invoiceData['documentNoteADN'])));
 				$note->appendChild($doc->createElement('ram:SubjectCode', 'ADN'));
+			}
+			// The extra mentions of the setup (BT-21 / BT-22), one note per UNTDID 4451 code
+			foreach ((array) ($invoiceData['documentNotes'] ?? array()) as $extraNote) {
+				$note = $doc->createElement('ram:IncludedNote');
+				$exDoc->appendChild($note);
+				$note->appendChild($doc->createElement('ram:Content', einvoicingXmlText($extraNote['content'])));
+				$note->appendChild($doc->createElement('ram:SubjectCode', $extraNote['subjectCode']));
 			}
 		}
 
